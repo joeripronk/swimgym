@@ -18,7 +18,7 @@ interface BookingScheduler {
     suspend fun processSingleBooking(bookingId: Long): Boolean
     suspend fun checkCalendarConflicts()
     suspend fun simulateBooking(booking: ScheduledBooking): DryRunResult
-    suspend fun stopRetries(bookingId: Long)
+    suspend fun skipOccurrence(bookingId: Long, expectedStartTime: Long? = null)
 }
 
 sealed interface DryRunResult {
@@ -261,6 +261,7 @@ class BookingSchedulerImpl(
                     alarmScheduler.bookingAlarmTimeMillis(nextBooking)
                 )
             }
+            notificationManager.dismissRetryNotification(booking.id)
             return true
         }
         if (updtraining.isFull) {
@@ -303,6 +304,7 @@ class BookingSchedulerImpl(
                     bookingCount = nextBooking.bookedCount,
                     maxRepeatCount = nextBooking.maxRepeatCount
                 )
+                notificationManager.dismissRetryNotification(booking.id)
                 true
             },
             onFailure = { error ->
@@ -311,28 +313,34 @@ class BookingSchedulerImpl(
         )
     }
 
-    override suspend fun stopRetries(bookingId: Long) = withContext(Dispatchers.IO) {
-        val booking = scheduledBookingRepo.getBooking(bookingId) ?: return@withContext
-        if (booking.status != ScheduledBookingStatus.ACTIVE) return@withContext
-        val now = nowSeconds()
-        val nextStartTime = nextOccurrence(addDaysToSeconds(booking.startTime, 7), now)
-        scheduledBookingRepo.stopRetries(bookingId, nextStartTime)
-        notificationManager.dismissRetryNotification(bookingId)
-        val updated = booking.copy(
-            startTime = nextStartTime,
-            retryCount = 0,
-            lastFailureReason = null,
-            nextRetryAt = null
-        )
-        alarmScheduler.scheduleBooking(bookingId, alarmScheduler.bookingAlarmTimeMillis(updated))
-    }
+    override suspend fun skipOccurrence(bookingId: Long, expectedStartTime: Long?) =
+        withContext(Dispatchers.IO) {
+            val booking = scheduledBookingRepo.getBooking(bookingId) ?: return@withContext
+            if (booking.status != ScheduledBookingStatus.ACTIVE) return@withContext
+            // A stale "Skip this week" notification can survive a background success
+            // that already advanced the booking. Only act on the occurrence the action
+            // was created for; otherwise the tap would skip an extra week.
+            if (booking.retryCount <= 0) return@withContext
+            if (expectedStartTime != null && booking.startTime != expectedStartTime) return@withContext
+            val now = nowSeconds()
+            val nextStartTime = nextOccurrence(addDaysToSeconds(booking.startTime, 7), now)
+            scheduledBookingRepo.skipOccurrence(bookingId, nextStartTime)
+            notificationManager.dismissRetryNotification(bookingId)
+            val updated = booking.copy(
+                startTime = nextStartTime,
+                retryCount = 0,
+                lastFailureReason = null,
+                nextRetryAt = null
+            )
+            alarmScheduler.scheduleBooking(bookingId, alarmScheduler.bookingAlarmTimeMillis(updated))
+        }
 
     /**
      * Records why this attempt failed, then either schedules another attempt or
      * stops the retry sequence once the limit is reached. Returns false in both
      * cases so callers can report the attempt as unsuccessful.
      *
-     * Re-reads the booking before writing so a concurrent "Stop retrying" cannot
+     * Re-reads the booking before writing so a concurrent "Skip this week" cannot
      * have its state overwritten or have a new alarm re-armed behind its back.
      */
     private suspend fun handleFailure(booking: ScheduledBooking, reason: RetryFailureReason): Boolean {
@@ -344,8 +352,8 @@ class BookingSchedulerImpl(
         if (attempt >= MAX_RETRIES) {
             val now = nowSeconds()
             val nextStartTime = nextOccurrence(addDaysToSeconds(current.startTime, 7), now)
-            scheduledBookingRepo.stopRetries(current.id, nextStartTime)
-            notificationManager.showRetriesStopped(
+            scheduledBookingRepo.skipOccurrence(current.id, nextStartTime)
+            notificationManager.showBookingSkipped(
                 bookingId = current.id,
                 trainingName = current.className,
                 reason = reason,
@@ -441,6 +449,7 @@ class BookingSchedulerImpl(
         val instructor = training?.instructor ?: ""
         notificationManager.showBookingRetry(
             bookingId = booking.id,
+            startTime = booking.startTime,
             trainingName = className,
             classDate = classDate,
             classTime = classTime,

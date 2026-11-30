@@ -152,6 +152,7 @@ class BookingNotificationManager(
 
     fun showBookingRetry(
         bookingId: Long,
+        startTime: Long,
         trainingName: String,
         classDate: String,
         classTime: String,
@@ -182,6 +183,7 @@ class BookingNotificationManager(
         val stopIntent = Intent(context, ScheduledBookingReceiver::class.java).apply {
             action = ScheduledBookingReceiver.ACTION_STOP_RETRY_BOOKING
             putExtra("booking_id", bookingId)
+            putExtra("booking_start_time", startTime)
         }
 
         val stopPendingIntent = PendingIntent.getBroadcast(
@@ -201,12 +203,12 @@ class BookingNotificationManager(
             mainPendingIntent(),
             actions = listOf(
                 "Retry Now" to retryPendingIntent,
-                "Stop retrying" to stopPendingIntent
+                "Skip this week" to stopPendingIntent
             )
         )
     }
 
-    fun showRetriesStopped(
+    fun showBookingSkipped(
         bookingId: Long,
         trainingName: String,
         reason: RetryFailureReason,
@@ -214,14 +216,15 @@ class BookingNotificationManager(
     ) {
         val notificationManager = notificationManagerOrNull() ?: return
 
-        val content = "Automatic retries for \"$trainingName\" stopped after $retryCount failed " +
-            "attempts (last reason: ${reason.displayName}). Open My Bookings to resume."
+        val content = "Could not book \"$trainingName\" after $retryCount attempts " +
+            "(last reason: ${reason.displayName}). Skipping this week; the next attempt " +
+            "will start automatically."
 
         showNotification(
             notificationManager,
             retryNotificationId(bookingId),
             BOOKING_CHANNEL_ID,
-            "Booking retries stopped",
+            "Booking skipped this week",
             content,
             NotificationCompat.PRIORITY_HIGH,
             mainPendingIntent(bookingId.toInt())

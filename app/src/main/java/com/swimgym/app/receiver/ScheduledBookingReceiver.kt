@@ -25,7 +25,9 @@ class ScheduledBookingReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.IO + SupervisorJob()).launch {
             try {
                 if (intent.action == ACTION_STOP_RETRY_BOOKING) {
-                    container.bookingScheduler.stopRetries(bookingId)
+                    val expectedStartTime = intent.getLongExtra("booking_start_time", -1L)
+                        .takeIf { it != -1L }
+                    container.bookingScheduler.skipOccurrence(bookingId, expectedStartTime)
                 } else {
                     container.bookingScheduler.processSingleBooking(bookingId)
                 }

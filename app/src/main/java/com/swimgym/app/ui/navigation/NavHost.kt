@@ -270,8 +270,8 @@ fun SwimGymNavigation(
                 onDeleteScheduled = { bookingId ->
                     scheduleViewModel.deleteScheduledBooking(bookingId)
                 },
-                onStopRetrying = { bookingId ->
-                    scheduleViewModel.stopRetrying(bookingId)
+                onSkipOccurrence = { bookingId, startTime ->
+                    scheduleViewModel.skipOccurrence(bookingId, startTime)
                 },
                 onScheduledBookingClick = { trainingId ->
                     navController.navigate(Screen.TrainingDetail.createRoute(trainingId))

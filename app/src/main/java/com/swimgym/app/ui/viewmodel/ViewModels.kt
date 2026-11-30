@@ -564,9 +564,9 @@ class ScheduleViewModel(
         }
     }
 
-    fun stopRetrying(bookingId: Long) {
+    fun skipOccurrence(bookingId: Long, expectedStartTime: Long? = null) {
         viewModelScope.launch {
-            bookingScheduler.stopRetries(bookingId)
+            bookingScheduler.skipOccurrence(bookingId, expectedStartTime)
         }
     }
 

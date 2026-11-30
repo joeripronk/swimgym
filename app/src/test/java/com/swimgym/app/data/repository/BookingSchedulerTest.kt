@@ -366,6 +366,7 @@ class BookingSchedulerTest {
 
         assertTrue(result)
         assertTrue(apiClient.bookTrainingCalled)
+        verify { notificationManager.dismissRetryNotification(1L) }
         verify(exactly = 0) { notificationManager.showScheduledBookingConflictWarning(any(), any(), any(), any(), any(), any()) }
     }
 
@@ -518,6 +519,7 @@ class BookingSchedulerTest {
         verify {
             notificationManager.showBookingRetry(
                 bookingId = 7L,
+                startTime = startTime,
                 trainingName = "Laps Swimming",
                 classDate = "",
                 classTime = "",
@@ -555,11 +557,11 @@ class BookingSchedulerTest {
         assertFalse(result)
         val nextStart = scheduler.nextOccurrence(com.swimgym.app.util.addDaysToSeconds(startTime, 7), now)
         coVerify { scheduledBookingRepo.recordRetryFailure(7L, BookingSchedulerImpl.MAX_RETRIES, RetryFailureReason.CLASS_FULL) }
-        coVerify { scheduledBookingRepo.stopRetries(7L, nextStart) }
+        coVerify { scheduledBookingRepo.skipOccurrence(7L, nextStart) }
         coVerify(exactly = 0) { alarmScheduler.cancelBooking(7L) }
         coVerify { alarmScheduler.scheduleBooking(7L, 1234L) }
         verify {
-            notificationManager.showRetriesStopped(
+            notificationManager.showBookingSkipped(
                 7L,
                 "Laps Swimming",
                 RetryFailureReason.CLASS_FULL,
@@ -569,7 +571,7 @@ class BookingSchedulerTest {
     }
 
     @Test
-    fun `stopRetries clears retry state and schedules next occurrence`() = testScope.runTest {
+    fun `skipOccurrence clears retry state and schedules next occurrence`() = testScope.runTest {
         val now = System.currentTimeMillis() / 1000
         val startTime = now + 3 * 86400
         val booking = ScheduledBooking(
@@ -583,10 +585,10 @@ class BookingSchedulerTest {
         coEvery { scheduledBookingRepo.getBooking(7L) } returns booking
         every { alarmScheduler.bookingAlarmTimeMillis(any()) } returns 1234L
 
-        scheduler.stopRetries(7L)
+        scheduler.skipOccurrence(7L)
 
         val nextStart = scheduler.nextOccurrence(com.swimgym.app.util.addDaysToSeconds(startTime, 7), now)
-        coVerify { scheduledBookingRepo.stopRetries(7L, nextStart) }
+        coVerify { scheduledBookingRepo.skipOccurrence(7L, nextStart) }
         coVerify(exactly = 0) { alarmScheduler.cancelBooking(7L) }
         verify { notificationManager.dismissRetryNotification(7L) }
         val bookingSlot = io.mockk.slot<ScheduledBooking>()
@@ -595,6 +597,46 @@ class BookingSchedulerTest {
         assertEquals(nextStart, bookingSlot.captured.startTime)
         assertEquals(0, bookingSlot.captured.retryCount)
         assertNull(bookingSlot.captured.lastFailureReason)
+    }
+
+    @Test
+    fun `skipOccurrence ignores a stale action for an already-advanced occurrence`() = testScope.runTest {
+        val now = System.currentTimeMillis() / 1000
+        val startTime = now + 3 * 86400
+        val booking = ScheduledBooking(
+            id = 7L,
+            trainingId = "t1",
+            className = "Laps Swimming",
+            startTime = startTime,
+            retryCount = 2,
+            lastFailureReason = RetryFailureReason.CLASS_FULL
+        )
+        coEvery { scheduledBookingRepo.getBooking(7L) } returns booking
+
+        scheduler.skipOccurrence(7L, expectedStartTime = startTime - 7 * 86400)
+
+        coVerify(exactly = 0) { scheduledBookingRepo.skipOccurrence(any(), any()) }
+        verify(exactly = 0) { notificationManager.dismissRetryNotification(any()) }
+        coVerify(exactly = 0) { alarmScheduler.scheduleBooking(any(), any()) }
+    }
+
+    @Test
+    fun `skipOccurrence ignores a booking that is no longer retrying`() = testScope.runTest {
+        val now = System.currentTimeMillis() / 1000
+        val startTime = now + 3 * 86400
+        val booking = ScheduledBooking(
+            id = 7L,
+            trainingId = "t1",
+            className = "Laps Swimming",
+            startTime = startTime,
+            retryCount = 0
+        )
+        coEvery { scheduledBookingRepo.getBooking(7L) } returns booking
+
+        scheduler.skipOccurrence(7L)
+
+        coVerify(exactly = 0) { scheduledBookingRepo.skipOccurrence(any(), any()) }
+        coVerify(exactly = 0) { alarmScheduler.scheduleBooking(any(), any()) }
     }
 
     @Test
@@ -751,6 +793,6 @@ class BookingSchedulerTest {
         assertFalse(result)
         coVerify(exactly = 0) { scheduledBookingRepo.recordRetryFailure(any(), any(), any()) }
         coVerify(exactly = 0) { alarmScheduler.scheduleBooking(any(), any()) }
-        verify(exactly = 0) { notificationManager.showBookingRetry(any(), any(), any(), any(), any(), any(), any(), any()) }
+        verify(exactly = 0) { notificationManager.showBookingRetry(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
     }
 }

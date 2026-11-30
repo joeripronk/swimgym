@@ -40,7 +40,7 @@ fun MyBookingsScreen(
     onPauseScheduled: (Long) -> Unit,
     onResumeScheduled: (Long) -> Unit,
     onDeleteScheduled: (Long) -> Unit,
-    onStopRetrying: (Long) -> Unit,
+    onSkipOccurrence: (Long, Long) -> Unit,
     onScheduledBookingClick: (String) -> Unit,
     onBookingClick: (Booking) -> Unit
 ) {
@@ -88,7 +88,7 @@ fun MyBookingsScreen(
                             onPause = { onPauseScheduled(scheduled.id) },
                             onResume = { onResumeScheduled(scheduled.id) },
                             onDelete = { onDeleteScheduled(scheduled.id) },
-                            onStopRetrying = { onStopRetrying(scheduled.id) }
+                            onSkipOccurrence = { onSkipOccurrence(scheduled.id, scheduled.startTime) }
                         )
                     }
                 }
@@ -194,7 +194,7 @@ private fun ScheduledBookingCard(
     onPause: () -> Unit,
     onResume: () -> Unit,
     onDelete: () -> Unit,
-    onStopRetrying: () -> Unit
+    onSkipOccurrence: () -> Unit
 ) {
     val dateFormat = remember { SimpleDateFormat("EEEE", Locale.getDefault()) }
     val timeFormat = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
@@ -392,8 +392,8 @@ private fun ScheduledBookingCard(
 
                     if (scheduled.status == ScheduledBookingStatus.ACTIVE) {
                         if (scheduled.retryCount > 0) {
-                            TextButton(onClick = onStopRetrying) {
-                                Text("Stop retrying")
+                            TextButton(onClick = onSkipOccurrence) {
+                                Text("Skip this week")
                             }
                         }
                         TextButton(onClick = onPause) {
