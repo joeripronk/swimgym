@@ -530,7 +530,7 @@ class BookingSchedulerTest {
     }
 
     @Test
-    fun `retries stop automatically after the retry limit`() = testScope.runTest {
+    fun `retries stop automatically after the retry limit and schedule next occurrence`() = testScope.runTest {
         val now = System.currentTimeMillis() / 1000
         val startTime = now + 3 * 86400
         val booking = ScheduledBooking(
@@ -546,16 +546,18 @@ class BookingSchedulerTest {
         coEvery { scheduledBookingRepo.getBooking(7L) } returns booking
         coEvery { dao.getAllTrainingsList() } returns listOf(training)
         coEvery { dao.getTrainingById("t1") } returns null
+        every { alarmScheduler.bookingAlarmTimeMillis(any()) } returns 1234L
         apiClient.htmlToReturn = trainingDetailsDocument("Laps Swimming")
         apiClient.bookResult = Result.failure(Exception("Booking was not confirmed"))
 
         val result = scheduler.processSingleBooking(7L)
 
         assertFalse(result)
+        val nextStart = scheduler.nextOccurrence(com.swimgym.app.util.addDaysToSeconds(startTime, 7), now)
         coVerify { scheduledBookingRepo.recordRetryFailure(7L, BookingSchedulerImpl.MAX_RETRIES, RetryFailureReason.CLASS_FULL) }
-        coVerify { scheduledBookingRepo.stopRetries(7L) }
-        coVerify { alarmScheduler.cancelBooking(7L) }
-        coVerify(exactly = 0) { alarmScheduler.scheduleBooking(any(), any()) }
+        coVerify { scheduledBookingRepo.stopRetries(7L, nextStart) }
+        coVerify(exactly = 0) { alarmScheduler.cancelBooking(7L) }
+        coVerify { alarmScheduler.scheduleBooking(7L, 1234L) }
         verify {
             notificationManager.showRetriesStopped(
                 7L,
@@ -567,12 +569,32 @@ class BookingSchedulerTest {
     }
 
     @Test
-    fun `stopRetries marks the booking stopped and cancels its alarm`() = testScope.runTest {
+    fun `stopRetries clears retry state and schedules next occurrence`() = testScope.runTest {
+        val now = System.currentTimeMillis() / 1000
+        val startTime = now + 3 * 86400
+        val booking = ScheduledBooking(
+            id = 7L,
+            trainingId = "t1",
+            className = "Laps Swimming",
+            startTime = startTime,
+            retryCount = 2,
+            lastFailureReason = RetryFailureReason.CLASS_FULL
+        )
+        coEvery { scheduledBookingRepo.getBooking(7L) } returns booking
+        every { alarmScheduler.bookingAlarmTimeMillis(any()) } returns 1234L
+
         scheduler.stopRetries(7L)
 
-        coVerify { scheduledBookingRepo.stopRetries(7L) }
-        coVerify { alarmScheduler.cancelBooking(7L) }
+        val nextStart = scheduler.nextOccurrence(com.swimgym.app.util.addDaysToSeconds(startTime, 7), now)
+        coVerify { scheduledBookingRepo.stopRetries(7L, nextStart) }
+        coVerify(exactly = 0) { alarmScheduler.cancelBooking(7L) }
         verify { notificationManager.dismissRetryNotification(7L) }
+        val bookingSlot = io.mockk.slot<ScheduledBooking>()
+        verify { alarmScheduler.bookingAlarmTimeMillis(capture(bookingSlot)) }
+        coVerify { alarmScheduler.scheduleBooking(7L, 1234L) }
+        assertEquals(nextStart, bookingSlot.captured.startTime)
+        assertEquals(0, bookingSlot.captured.retryCount)
+        assertNull(bookingSlot.captured.lastFailureReason)
     }
 
     @Test

@@ -312,9 +312,19 @@ class BookingSchedulerImpl(
     }
 
     override suspend fun stopRetries(bookingId: Long) = withContext(Dispatchers.IO) {
-        scheduledBookingRepo.stopRetries(bookingId)
-        alarmScheduler.cancelBooking(bookingId)
+        val booking = scheduledBookingRepo.getBooking(bookingId) ?: return@withContext
+        if (booking.status != ScheduledBookingStatus.ACTIVE) return@withContext
+        val now = nowSeconds()
+        val nextStartTime = nextOccurrence(addDaysToSeconds(booking.startTime, 7), now)
+        scheduledBookingRepo.stopRetries(bookingId, nextStartTime)
         notificationManager.dismissRetryNotification(bookingId)
+        val updated = booking.copy(
+            startTime = nextStartTime,
+            retryCount = 0,
+            lastFailureReason = null,
+            nextRetryAt = null
+        )
+        alarmScheduler.scheduleBooking(bookingId, alarmScheduler.bookingAlarmTimeMillis(updated))
     }
 
     /**
@@ -328,17 +338,26 @@ class BookingSchedulerImpl(
     private suspend fun handleFailure(booking: ScheduledBooking, reason: RetryFailureReason): Boolean {
         val current = scheduledBookingRepo.getBooking(booking.id) ?: return false
         if (current.status != ScheduledBookingStatus.ACTIVE) return false
+        if (current.startTime != booking.startTime) return false
         val attempt = current.retryCount + 1
         scheduledBookingRepo.recordRetryFailure(current.id, attempt, reason)
         if (attempt >= MAX_RETRIES) {
-            scheduledBookingRepo.stopRetries(current.id)
-            alarmScheduler.cancelBooking(current.id)
+            val now = nowSeconds()
+            val nextStartTime = nextOccurrence(addDaysToSeconds(current.startTime, 7), now)
+            scheduledBookingRepo.stopRetries(current.id, nextStartTime)
             notificationManager.showRetriesStopped(
                 bookingId = current.id,
                 trainingName = current.className,
                 reason = reason,
                 retryCount = attempt
             )
+            val updated = current.copy(
+                startTime = nextStartTime,
+                retryCount = 0,
+                lastFailureReason = null,
+                nextRetryAt = null
+            )
+            alarmScheduler.scheduleBooking(current.id, alarmScheduler.bookingAlarmTimeMillis(updated))
             return false
         }
         showRetryNotification(current, reason, attempt)

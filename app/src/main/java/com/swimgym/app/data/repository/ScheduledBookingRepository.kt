@@ -101,9 +101,15 @@ class ScheduledBookingRepository(
         updateBooking(bookingId) { it.copy(nextRetryAt = nextRetryAt) }
     }
 
-    suspend fun stopRetries(bookingId: Long) {
+    suspend fun stopRetries(bookingId: Long, nextStartTime: Long) {
         updateBooking(bookingId) {
-            it.copy(status = ScheduledBookingStatus.STOPPED, nextRetryAt = null)
+            it.copy(
+                status = ScheduledBookingStatus.ACTIVE,
+                startTime = nextStartTime,
+                retryCount = 0,
+                lastFailureReason = null,
+                nextRetryAt = null
+            )
         }
     }
 
