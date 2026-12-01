@@ -37,6 +37,7 @@ data class ScheduleUiState(
     val trainings: List<Training> = emptyList(),
     val bookings: List<Booking> = emptyList(),
     val isLoading: Boolean = false,
+    val isRefreshing: Boolean = false,
     val isLoadingMore: Boolean = false,
     val error: String? = null,
     val loadMoreError: String? = null,
@@ -223,13 +224,16 @@ class ScheduleViewModel(
     fun loadSchedule(
         level: SwodLevel = _uiState.value.selectedLevel,
         hideFullyBooked: Boolean = _uiState.value.hideFullyBooked,
-        preserveError: String? = null
+        preserveError: String? = null,
+        background: Boolean = false
     ) {
         loadScheduleJob?.cancel()
         loadScheduleJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
-                    isLoading = true, error = preserveError, loadMoreError = null,
+                    isLoading = if (background) it.isLoading else true,
+                    isRefreshing = if (background) true else it.isRefreshing,
+                    error = preserveError, loadMoreError = null,
                     isLoadingMore = false, currentStartDate = null, weeksLoaded = 1
                 )
             }
@@ -251,14 +255,21 @@ class ScheduleViewModel(
                         .toString()
                     _uiState.update {
                         it.copy(
-                            isLoading = false, trainings = filteredTrainings, selectedLevel = level,
+                            isLoading = false, isRefreshing = false,
+                            trainings = filteredTrainings, selectedLevel = level,
                             hideFullyBooked = hideFullyBooked, currentStartDate = lastInitialMonday,
                             weeksLoaded = INITIAL_WEEKS, error = preserveError
                         )
                     }
                 }
                 .onFailure { e ->
-                    _uiState.update { it.copy(isLoading = false, error = e.message ?: preserveError) }
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            isRefreshing = false,
+                            error = e.message ?: preserveError
+                        )
+                    }
                 }
         }
     }
@@ -629,19 +640,22 @@ class ScheduleViewModel(
 
     fun refreshSchedule() {
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, error = null) }
+            _uiState.update { it.copy(isRefreshing = true, error = null) }
             refreshScheduleUseCase()
                 .onSuccess {
-                    loadSchedule(_uiState.value.selectedLevel, _uiState.value.hideFullyBooked)
-                    bookingScheduler.checkCalendarConflicts()
-                }
-                .onFailure { e ->
-                    // A partial refresh persisted some weeks; show them and keep
-                    // the refresh error visible instead of leaving an empty screen.
                     loadSchedule(
                         level = _uiState.value.selectedLevel,
                         hideFullyBooked = _uiState.value.hideFullyBooked,
-                        preserveError = e.message
+                        background = true
+                    )
+                    bookingScheduler.checkCalendarConflicts()
+                }
+                .onFailure { e ->
+                    loadSchedule(
+                        level = _uiState.value.selectedLevel,
+                        hideFullyBooked = _uiState.value.hideFullyBooked,
+                        preserveError = e.message,
+                        background = true
                     )
                 }
         }

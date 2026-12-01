@@ -257,6 +257,8 @@ fun SwimGymNavigation(
             MyBookingsScreen(
                 bookings = scheduleState.bookings,
                 scheduledBookings = scheduledBookings,
+                isRefreshing = scheduleState.isRefreshing,
+                onRefresh = { scheduleViewModel.refreshSchedule() },
                 onBack = { navController.popBackStack() },
                 onCancelBooking = { booking ->
                     scheduleViewModel.cancelBooking(booking)
