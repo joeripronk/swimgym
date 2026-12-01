@@ -231,8 +231,8 @@ class ScheduleViewModel(
         loadScheduleJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
-                    isLoading = if (background) it.isLoading else true,
-                    isRefreshing = if (background) true else it.isRefreshing,
+                    isLoading = !background,
+                    isRefreshing = background,
                     error = preserveError, loadMoreError = null,
                     isLoadingMore = false, currentStartDate = null, weeksLoaded = 1
                 )
@@ -339,33 +339,52 @@ class ScheduleViewModel(
 
     fun loadNextWeek() {
         val currentState = _uiState.value
-        if (currentState.isLoadingMore || currentState.isLoading) return
+        if (currentState.isLoadingMore || currentState.isLoading || currentState.isRefreshing) return
 
         // Guard against runaway fetching when the list is shorter than the
         // viewport and the scroll trigger stays true.
         if (currentState.weeksLoaded >= MAX_WEEKS) return
 
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoadingMore = true, loadMoreError = null) }
+            _uiState.update { state ->
+                if (state.isLoadingMore || state.isLoading || state.isRefreshing) state
+                else state.copy(isLoadingMore = true, loadMoreError = null)
+            }
+            val stateAfterStart = _uiState.value
+            if (!stateAfterStart.isLoadingMore) return@launch
 
             val nextStartDate = calculateNextWeekStart(currentState.currentStartDate)
             getScheduleUseCase(currentState.selectedLevel, currentState.hideFullyBooked, nextStartDate)
                 .onSuccess { newTrainings ->
                     var filteredNew = newTrainings.filter { it.startTime > System.currentTimeMillis() / 1000 }
-                    if (currentState.workTimeFilterEnabled) {
+                    if (_uiState.value.workTimeFilterEnabled) {
                         filteredNew = filterByWorkTime(filteredNew)
                     }
-                    val allTrainings = (currentState.trainings + filteredNew).distinctBy { it.id }
-                    _uiState.update {
-                        it.copy(
-                            isLoadingMore = false, trainings = allTrainings,
-                            currentStartDate = nextStartDate, weeksLoaded = currentState.weeksLoaded + 1
-                        )
+                    _uiState.update { state ->
+                        if (state.isLoading || state.isRefreshing ||
+                            state.currentStartDate != currentState.currentStartDate
+                        ) {
+                            state.copy(isLoadingMore = false)
+                        } else {
+                            state.copy(
+                                isLoadingMore = false,
+                                trainings = (state.trainings + filteredNew).distinctBy { it.id },
+                                currentStartDate = nextStartDate,
+                                weeksLoaded = state.weeksLoaded + 1
+                            )
+                        }
                     }
                 }
                 .onFailure { e ->
-                    _uiState.update {
-                        it.copy(isLoadingMore = false, loadMoreError = e.message ?: "Failed to load more weeks")
+                    _uiState.update { state ->
+                        if (state.currentStartDate == currentState.currentStartDate) {
+                            state.copy(
+                                isLoadingMore = false,
+                                loadMoreError = e.message ?: "Failed to load more weeks"
+                            )
+                        } else {
+                            state.copy(isLoadingMore = false)
+                        }
                     }
                 }
         }
