@@ -185,7 +185,10 @@ class VirtuagymApiClientImpl(
     override suspend fun bookTraining(training: com.swimgym.app.data.local.entity.TrainingEntity): Result<Unit> = cookieLock.withLock {
         loadCookiesFromCache()
         val url = "$baseUrl/classes/class/${training.id}?event_type=${training.eventType}"
-        val formBody = buildBookingForm(training, "reserve_class", "")
+        // Send the session CSRF token for booking too: the cancel POST needs
+        // it, and the token is session-bound so an extra valid field is safe.
+        val csrfToken = fetchCsrfToken(url)
+        val formBody = buildBookingForm(training, "reserve_class", "", csrfToken)
         val request = buildRequest(url).post(formBody).build()
         val response = executeRequest(request)
         val html = response.body?.string().orEmpty()
