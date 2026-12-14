@@ -154,9 +154,11 @@ class VirtuagymApiClientImpl(
     private fun buildBookingForm(
         training: com.swimgym.app.data.local.entity.TrainingEntity,
         action: String,
-        absentReason: String
+        absentReason: String,
+        csrfToken: String? = null
     ): FormBody = FormBody.Builder()
         .add("action", action)
+        .apply { if (!csrfToken.isNullOrEmpty()) add("csrf_token", csrfToken) }
         .add("absent_reason", absentReason)
         .add("participant_name", "")
         .add("participant_email", "")
@@ -205,7 +207,10 @@ class VirtuagymApiClientImpl(
     override suspend fun cancelTraining(training: com.swimgym.app.data.local.entity.TrainingEntity): Result<Unit> = cookieLock.withLock {
         loadCookiesFromCache()
         val url = "$baseUrl/classes/class/${training.id}?event_type=${training.eventType}"
-        val formBody = buildBookingForm(training, "cancel_reserve_class", "unknown")
+        // The cancel POST is rejected without the session CSRF token, which the
+        // server renders into the class page as #global_csrf_token.
+        val csrfToken = fetchCsrfToken(url)
+        val formBody = buildBookingForm(training, "cancel_reserve_class", "unknown", csrfToken)
         val request = buildRequest(url).post(formBody).build()
         val response = executeRequest(request)
         val html = response.body?.string().orEmpty()
@@ -221,6 +226,14 @@ class VirtuagymApiClientImpl(
             return@withLock Result.failure(Exception("Cancellation was not confirmed"))
         }
         Result.success(Unit)
+    }
+
+    private suspend fun fetchCsrfToken(url: String): String? {
+        val request = buildRequest(url).method("GET", null).build()
+        val response = executeRequest(request)
+        val html = response.body?.string().orEmpty()
+        extractCookiesFromResponse(response)
+        return org.jsoup.Jsoup.parse(html).selectFirst("#global_csrf_token")?.attr("value")
     }
 
     override fun isLoggedIn(): Boolean = cookiesLoggedIn(cookies)
