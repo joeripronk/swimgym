@@ -155,7 +155,8 @@ class VirtuagymApiClientImpl(
         training: com.swimgym.app.data.local.entity.TrainingEntity,
         action: String,
         absentReason: String,
-        csrfToken: String? = null
+        csrfToken: String? = null,
+        classForm: org.jsoup.nodes.Element? = null
     ): FormBody = FormBody.Builder()
         .add("action", action)
         .apply { if (!csrfToken.isNullOrEmpty()) add("csrf_token", csrfToken) }
@@ -169,8 +170,11 @@ class VirtuagymApiClientImpl(
         .add("book_recurring", "")
         .add("additional_note", "")
         .add("class_name", training.title)
-        .add("class_time", training.classTime)
-        .add("class_date", training.classDate)
+        // The server validates these against the class it is booking, so prefer
+        // the values the class page's own form renders ("donderdag 17 december",
+        // "19:00 - 20:00") over the cached entity values (a dd-MM-yyyy date).
+        .add("class_time", classForm?.selectFirst("#class_time")?.attr("value")?.takeIf { it.isNotBlank() } ?: training.classTime)
+        .add("class_date", classForm?.selectFirst("#class_date")?.attr("value")?.takeIf { it.isNotBlank() } ?: training.classDate)
         .add("send_email", "1")
         .add("instance_of", "")
         .add("cancel_recurring", "")
@@ -182,14 +186,19 @@ class VirtuagymApiClientImpl(
         .add("attendees", "0")
         .build()
 
+    /** The class endpoints answer AJAX requests; the browser sends this header. */
+    private fun Request.Builder.asAjaxRequest(): Request.Builder =
+        addHeader("X-Requested-With", "XMLHttpRequest")
+
     override suspend fun bookTraining(training: com.swimgym.app.data.local.entity.TrainingEntity): Result<Unit> = cookieLock.withLock {
         loadCookiesFromCache()
         val url = "$baseUrl/classes/class/${training.id}?event_type=${training.eventType}"
         // Send the session CSRF token for booking too: the cancel POST needs
         // it, and the token is session-bound so an extra valid field is safe.
-        val csrfToken = fetchCsrfToken(url)
-        val formBody = buildBookingForm(training, "reserve_class", "", csrfToken)
-        val request = buildRequest(url).post(formBody).build()
+        val classForm = fetchClassForm(url)
+        val csrfToken = classForm?.ownerDocument()?.selectFirst("#global_csrf_token")?.attr("value")
+        val formBody = buildBookingForm(training, "reserve_class", "", csrfToken, classForm)
+        val request = buildRequest(url).asAjaxRequest().post(formBody).build()
         val response = executeRequest(request)
         val html = response.body?.string().orEmpty()
         extractCookiesFromResponse(response)
@@ -210,11 +219,12 @@ class VirtuagymApiClientImpl(
     override suspend fun cancelTraining(training: com.swimgym.app.data.local.entity.TrainingEntity): Result<Unit> = cookieLock.withLock {
         loadCookiesFromCache()
         val url = "$baseUrl/classes/class/${training.id}?event_type=${training.eventType}"
-        // The cancel POST is rejected without the session CSRF token, which the
-        // server renders into the class page as #global_csrf_token.
-        val csrfToken = fetchCsrfToken(url)
-        val formBody = buildBookingForm(training, "cancel_reserve_class", "unknown", csrfToken)
-        val request = buildRequest(url).post(formBody).build()
+        // The cancel POST is rejected without the session CSRF token, and the
+        // server validates class_date/class_time against the page's own form.
+        val classForm = fetchClassForm(url)
+        val csrfToken = classForm?.ownerDocument()?.selectFirst("#global_csrf_token")?.attr("value")
+        val formBody = buildBookingForm(training, "cancel_reserve_class", "unknown", csrfToken, classForm)
+        val request = buildRequest(url).asAjaxRequest().post(formBody).build()
         val response = executeRequest(request)
         val html = response.body?.string().orEmpty()
         extractCookiesFromResponse(response)
@@ -231,12 +241,16 @@ class VirtuagymApiClientImpl(
         Result.success(Unit)
     }
 
-    private suspend fun fetchCsrfToken(url: String): String? {
+    /**
+     * Loads the class page once and returns its booking form, which carries the
+     * server-rendered class_name/class_time/class_date the POST must echo back.
+     */
+    private suspend fun fetchClassForm(url: String): org.jsoup.nodes.Element? {
         val request = buildRequest(url).method("GET", null).build()
         val response = executeRequest(request)
         val html = response.body?.string().orEmpty()
         extractCookiesFromResponse(response)
-        return org.jsoup.Jsoup.parse(html).selectFirst("#global_csrf_token")?.attr("value")
+        return org.jsoup.Jsoup.parse(html, url).selectFirst("#class_form")
     }
 
     override fun isLoggedIn(): Boolean = cookiesLoggedIn(cookies)
