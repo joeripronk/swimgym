@@ -193,11 +193,8 @@ class VirtuagymApiClientImpl(
     override suspend fun bookTraining(training: com.swimgym.app.data.local.entity.TrainingEntity): Result<Unit> = cookieLock.withLock {
         loadCookiesFromCache()
         val url = "$baseUrl/classes/class/${training.id}?event_type=${training.eventType}"
-        // Send the session CSRF token for booking too: the cancel POST needs
-        // it, and the token is session-bound so an extra valid field is safe.
-        val classForm = fetchClassForm(url)
-        val csrfToken = classForm?.ownerDocument()?.selectFirst("#global_csrf_token")?.attr("value")
-        val formBody = buildBookingForm(training, "reserve_class", "", csrfToken, classForm)
+        val page = fetchClassPage(url)
+        val formBody = buildBookingForm(training, "reserve_class", "", page.csrfToken, page.form)
         val request = buildRequest(url).asAjaxRequest().post(formBody).build()
         val response = executeRequest(request)
         val html = response.body?.string().orEmpty()
@@ -219,11 +216,10 @@ class VirtuagymApiClientImpl(
     override suspend fun cancelTraining(training: com.swimgym.app.data.local.entity.TrainingEntity): Result<Unit> = cookieLock.withLock {
         loadCookiesFromCache()
         val url = "$baseUrl/classes/class/${training.id}?event_type=${training.eventType}"
-        // The cancel POST is rejected without the session CSRF token, and the
-        // server validates class_date/class_time against the page's own form.
-        val classForm = fetchClassForm(url)
-        val csrfToken = classForm?.ownerDocument()?.selectFirst("#global_csrf_token")?.attr("value")
-        val formBody = buildBookingForm(training, "cancel_reserve_class", "unknown", csrfToken, classForm)
+        // The class panel carries both the session CSRF token and the
+        // server-rendered class_name/class_time/class_date the POST must echo.
+        val page = fetchClassPage(url)
+        val formBody = buildBookingForm(training, "cancel_reserve_class", "unknown", page.csrfToken, page.form)
         val request = buildRequest(url).asAjaxRequest().post(formBody).build()
         val response = executeRequest(request)
         val html = response.body?.string().orEmpty()
@@ -246,16 +242,33 @@ class VirtuagymApiClientImpl(
         Result.success(Unit)
     }
 
+    private data class ClassPage(
+        val form: org.jsoup.nodes.Element?,
+        val csrfToken: String?
+    )
+
     /**
-     * Loads the class page once and returns its booking form, which carries the
-     * server-rendered class_name/class_time/class_date the POST must echo back.
+     * Loads the class page once. The panel's #class_form carries the
+     * server-rendered class_name/class_time/class_date and, as a hidden
+     * `csrf_token` input, the session token the POST must include. Full pages
+     * expose the same token as #global_csrf_token; the home page is the last
+     * fallback because the token is session-wide.
      */
-    private suspend fun fetchClassForm(url: String): org.jsoup.nodes.Element? {
+    private suspend fun fetchClassPage(url: String): ClassPage {
+        val doc = fetchDocument(url)
+        val form = doc.selectFirst("#class_form")
+        val csrfToken = form?.selectFirst("input[name=csrf_token]")?.attr("value")?.takeIf { it.isNotBlank() }
+            ?: doc.selectFirst("#global_csrf_token")?.attr("value")?.takeIf { it.isNotBlank() }
+            ?: fetchDocument(baseUrl).selectFirst("#global_csrf_token")?.attr("value")?.takeIf { it.isNotBlank() }
+        return ClassPage(form, csrfToken)
+    }
+
+    private suspend fun fetchDocument(url: String): org.jsoup.nodes.Document {
         val request = buildRequest(url).method("GET", null).build()
         val response = executeRequest(request)
         val html = response.body?.string().orEmpty()
         extractCookiesFromResponse(response)
-        return org.jsoup.Jsoup.parse(html, url).selectFirst("#class_form")
+        return org.jsoup.Jsoup.parse(html, url)
     }
 
     override fun isLoggedIn(): Boolean = cookiesLoggedIn(cookies)
