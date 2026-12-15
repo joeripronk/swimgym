@@ -374,8 +374,14 @@ class SessionRepository(
             } ?: emptySet()
     }
 
+    /** Removes the session only; level, calendar, reminder and filter settings survive a logout. */
     suspend fun clearSession() {
-        context.dataStore.edit { it.clear() }
+        context.dataStore.edit { prefs ->
+            prefs.remove(COOKIES)
+            prefs.remove(AUTH_TOKEN)
+            prefs.remove(USER_NAME)
+            prefs.remove(USER_EMAIL)
+        }
     }
 
     suspend fun clearCookies() {

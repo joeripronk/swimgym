@@ -66,14 +66,15 @@ object UpdateChecker {
 
                 return@withContext try {
                     val json = JSONObject(body)
-                    val apkAsset = json.optJSONArray("assets")?.let { findApkAsset(it) }
+                    val tagName = json.getString("tag_name")
+                    val apkAsset = json.optJSONArray("assets")?.let { findApkAsset(it, tagName) }
                     Result.success(
                         ReleaseInfo(
-                            tagName = json.getString("tag_name"),
+                            tagName = tagName,
                             htmlUrl = json.getString("html_url"),
                             body = json.optString("body", ""),
-                            apkDownloadUrl = apkAsset?.first,
-                            apkSha256 = apkAsset?.second
+                            apkDownloadUrl = apkAsset?.downloadUrl,
+                            apkSha256 = apkAsset?.sha256
                         )
                     )
                 } catch (e: Exception) {
@@ -82,18 +83,31 @@ object UpdateChecker {
             }
         }
 
-    private fun findApkAsset(assets: JSONArray): Pair<String, String?>? {
-        for (i in 0 until assets.length()) {
-            val asset = assets.getJSONObject(i)
-            val name = asset.optString("name", "")
-            if (name.matches(Regex(APK_ASSET_PATTERN))) {
-                val digest = asset.optString("digest", "")
+    internal data class ApkAsset(val name: String, val downloadUrl: String, val sha256: String?)
+
+    private fun findApkAsset(assets: JSONArray, tagName: String): ApkAsset? {
+        val parsed = (0 until assets.length()).mapNotNull { index ->
+            val asset = assets.optJSONObject(index) ?: return@mapNotNull null
+            ApkAsset(
+                name = asset.optString("name", ""),
+                downloadUrl = asset.optString("browser_download_url", ""),
+                sha256 = asset.optString("digest", "")
                     .removePrefix("sha256:")
                     .takeIf { it.isNotBlank() }
-                return asset.getString("browser_download_url") to digest
-            }
+            )
         }
-        return null
+        return selectApkAsset(parsed, tagName)
+    }
+
+    /**
+     * Picks the APK to install. A release can carry more than one matching
+     * APK; the release workflow names its artifact after the tag, so that
+     * exact asset wins, otherwise the first APK is used.
+     */
+    internal fun selectApkAsset(assets: List<ApkAsset>, tagName: String): ApkAsset? {
+        val candidates = assets.filter { it.name.matches(Regex(APK_ASSET_PATTERN)) }
+        return candidates.firstOrNull { it.name == "swimgym-$tagName.apk" }
+            ?: candidates.firstOrNull()
     }
 
     suspend fun downloadApk(

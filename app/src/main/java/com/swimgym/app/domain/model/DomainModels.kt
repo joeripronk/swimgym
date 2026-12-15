@@ -26,7 +26,8 @@ data class Training(
     val totalSpots: Int = 0,
     val cancelPolicy: String = "",
     val eventId: String = "",
-    val calendarId: String = ""
+    val calendarId: String = "",
+    val lastFetched: Long = System.currentTimeMillis()
 )
 
 data class Booking(

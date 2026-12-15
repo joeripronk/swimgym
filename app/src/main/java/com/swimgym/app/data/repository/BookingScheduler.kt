@@ -11,6 +11,8 @@ import com.swimgym.app.util.PermissionHelper
 import com.swimgym.app.util.addDaysToSeconds
 import com.swimgym.app.util.wallClockDeltaSeconds
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 interface BookingScheduler {
@@ -52,6 +54,11 @@ class BookingSchedulerImpl(
         const val MAX_RETRIES = 20
     }
 
+    // Serializes attempts on the same booking. The twice-daily sync and the
+    // booking alarm can fire at the same time; without this both would POST and
+    // bookedCount would advance twice for one booking.
+    private val attemptLock = Mutex()
+
     override suspend fun checkBookings() = withContext(Dispatchers.IO) {
         val now = nowSeconds()
         val bookings = scheduledBookingRepo.getAllBookings()
@@ -83,8 +90,8 @@ class BookingSchedulerImpl(
                 booking.copy(startTime = adjustedStartTime, retryCount = 0, lastFailureReason = null)
             } else booking
             when (val dryRun = simulateBooking(adjustedBooking)) {
-            is DryRunResult.Ok -> if (dryRun.bookable) attemptBooking(adjustedBooking, dryRun.training, scheduleNextAlarm = true)
-            is DryRunResult.Conflict -> if (dryRun.bookable) attemptBooking(adjustedBooking, dryRun.training, scheduleNextAlarm = true)
+            is DryRunResult.Ok -> if (dryRun.bookable) attemptBookingGuarded(adjustedBooking, dryRun.training, scheduleNextAlarm = true)
+            is DryRunResult.Conflict -> if (dryRun.bookable) attemptBookingGuarded(adjustedBooking, dryRun.training, scheduleNextAlarm = true)
                 is DryRunResult.Renamed -> {
                     // booking.className is never rewritten after a rename, so without
                     // a per-occurrence key every 09:00/21:00 sync re-posts the same
@@ -123,7 +130,7 @@ class BookingSchedulerImpl(
 
         when (val dryRun = simulateBooking(updatedBooking)) {
             is DryRunResult.Ok -> if (dryRun.bookable) {
-                attemptBooking(updatedBooking, dryRun.training, scheduleNextAlarm = true)
+                attemptBookingGuarded(updatedBooking, dryRun.training, scheduleNextAlarm = true)
             } else {
                 // The window is not open (or already too close): re-arm so the
                 // one-shot alarm chain does not stall until the twice-daily sync.
@@ -131,7 +138,7 @@ class BookingSchedulerImpl(
                 false
             }
             is DryRunResult.Conflict -> if (dryRun.bookable) {
-                attemptBooking(updatedBooking, dryRun.training, scheduleNextAlarm = true)
+                attemptBookingGuarded(updatedBooking, dryRun.training, scheduleNextAlarm = true)
             } else {
                 rearmForNextWindow(updatedBooking)
                 false
@@ -262,6 +269,25 @@ class BookingSchedulerImpl(
             }
         }
         sessionRepository.saveConflictNotifiedIds(notifiedKeys)
+    }
+
+    /**
+     * Runs [attemptBooking] only if no concurrent attempt changed the booking
+     * while waiting for the lock. The sync receiver and the booking alarm can
+     * both try the same booking; the second one must not POST again or count
+     * the booking twice.
+     */
+    private suspend fun attemptBookingGuarded(
+        booking: ScheduledBooking,
+        training: TrainingEntity,
+        scheduleNextAlarm: Boolean
+    ): Boolean = attemptLock.withLock {
+        val current = scheduledBookingRepo.getBooking(booking.id) ?: return@withLock false
+        if (current.status != ScheduledBookingStatus.ACTIVE) return@withLock false
+        // A success advances startTime by a week; a failure bumps retryCount.
+        if (current.startTime != booking.startTime) return@withLock false
+        if (current.retryCount != booking.retryCount) return@withLock false
+        attemptBooking(booking, training, scheduleNextAlarm)
     }
 
     private suspend fun attemptBooking(

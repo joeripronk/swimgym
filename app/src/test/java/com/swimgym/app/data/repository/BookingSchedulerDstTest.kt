@@ -287,6 +287,7 @@ class BookingSchedulerDstTest {
         scheduler = schedulerAt(now)
         val booking = bookingFor("2026-10-27 19:00")
         coEvery { scheduledBookingRepo.getAllBookings() } returns listOf(booking)
+        coEvery { scheduledBookingRepo.getBooking(booking.id) } returns booking
         coEvery { dao.getAllTrainingsList() } returns listOf(createTraining("t1", "Laps Swimming", classTime))
         coEvery { sessionRepository.getCalendarConflictCheckEnabled() } returns true
         coEvery { calendarService.findConflictingEvents(any(), any(), any(), any()) } returns emptyList()

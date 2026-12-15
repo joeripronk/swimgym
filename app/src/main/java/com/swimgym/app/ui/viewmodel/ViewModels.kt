@@ -539,7 +539,12 @@ class ScheduleViewModel(
 
             if (training.isJoined) {
                 // if the training is already joined skip this one
-                var nexttraining = dao.getTrainingByStartTime(addDaysToSeconds(locstartTime, 7))
+                val nextStart = addDaysToSeconds(locstartTime, 7)
+                // Several classes can share a start time; prefer the one with the
+                // same title so the recurring booking tracks the right class.
+                val sameDay = dao.getTrainingsFrom(nextStart).takeWhile { it.startTime == nextStart }
+                val nexttraining = sameDay.firstOrNull { it.title.equals(loctitle, ignoreCase = true) }
+                    ?: sameDay.firstOrNull()
                 if (nexttraining != null) {
                     locstartTime=nexttraining.startTime
                     locinstructor=nexttraining.instructor

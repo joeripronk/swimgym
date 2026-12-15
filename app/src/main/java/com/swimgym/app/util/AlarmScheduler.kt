@@ -185,6 +185,10 @@ class AlarmScheduler(
     private fun createPendingIntent(bookingId: Long): PendingIntent {
         val intent = Intent(context, ScheduledBookingReceiver::class.java).apply {
             putExtra("booking_id", bookingId)
+            // PendingIntent identity ignores extras and the request code is a
+            // truncated Int, so two long ids could collide. The data URI is part
+            // of the identity and keeps each booking's alarm distinct.
+            data = android.net.Uri.parse("swimgym://booking/$bookingId")
         }
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         return PendingIntent.getBroadcast(

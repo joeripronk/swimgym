@@ -160,6 +160,7 @@ class TrainingRepositoryImpl(
                         cost = details.cost,
                         totalSpots = details.totalSpots,
                         cancelPolicy = details.cancelPolicy,
+                        lastFetched = details.lastFetched,
                         // The booking and calendar flows read these from the
                         // domain object, so dropping them here loses the class
                         // date/time and the calendar linkage after a refresh.

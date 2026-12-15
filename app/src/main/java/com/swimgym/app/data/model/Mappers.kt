@@ -78,7 +78,8 @@ object Mappers {
         totalSpots = totalSpots,
         cancelPolicy = cancelPolicy,
         eventId = eventId,
-        calendarId = calendarId
+        calendarId = calendarId,
+        lastFetched = lastFetched
     )
 
     fun TrainingEntity.toDomain() = Training(
@@ -101,7 +102,8 @@ object Mappers {
         totalSpots = totalSpots,
         cancelPolicy = cancelPolicy,
         eventId = eventId,
-        calendarId = calendarId
+        calendarId = calendarId,
+        lastFetched = lastFetched
     )
 
     fun BookingResponse.toDomain(): Booking {
