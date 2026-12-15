@@ -571,6 +571,31 @@ class BookingSchedulerTest {
     }
 
     @Test
+    fun `processSingleBooking re-arms the alarm when the booking window is not open`() = testScope.runTest {
+        val now = System.currentTimeMillis() / 1000
+        val startTime = now + 10 * 86400
+        val booking = ScheduledBooking(
+            id = 7L,
+            trainingId = "t1",
+            className = "Laps Swimming",
+            startTime = startTime
+        )
+
+        coEvery { sessionRepository.getCalendarConflictCheckEnabled() } returns false
+        coEvery { scheduledBookingRepo.getBooking(7L) } returns booking
+        coEvery { dao.getAllTrainingsList() } returns listOf(createTraining("t1", "Laps Swimming", startTime))
+
+        val result = scheduler.processSingleBooking(7L)
+
+        assertFalse(result)
+        assertFalse(apiClient.bookTrainingCalled)
+        coVerify(exactly = 0) { scheduledBookingRepo.recordRetryFailure(any(), any(), any()) }
+        val expected = com.swimgym.app.util.addDaysToSeconds(startTime, -7) * 1000L +
+            com.swimgym.app.util.AlarmScheduler.BOOKING_LEAD_MILLIS
+        coVerify { alarmScheduler.scheduleBooking(7L, expected) }
+    }
+
+    @Test
     fun `skipOccurrence clears retry state and schedules next occurrence`() = testScope.runTest {
         val now = System.currentTimeMillis() / 1000
         val startTime = now + 3 * 86400

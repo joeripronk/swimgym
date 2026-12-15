@@ -83,6 +83,17 @@ class ScheduleParserDetailsTest {
     }
 
     @Test
+    fun `detail refresh keeps the feed the class came from`() = runTest {
+        val html = detailHtml(listOf("staff", "location", "group"))
+        coEvery { api.fetchHtml(any()) } returns Jsoup.parse(html, "https://swimgym.virtuagym.com/classes/class/123?embedded=0")
+
+        val lapsBase = baseTraining.copy(eventType = com.swimgym.app.data.repository.ScheduleFeeds.LAPS)
+        val result = ScheduleParserImpl(dao).parseTrainingDetails("123", lapsBase, api)
+
+        assertEquals(com.swimgym.app.data.repository.ScheduleFeeds.LAPS, result.eventType)
+    }
+
+    @Test
     fun `parses the saved booking info page`() = runTest {
         val page = generateSequence(File(".").absoluteFile) { it.parentFile }
             .take(5)

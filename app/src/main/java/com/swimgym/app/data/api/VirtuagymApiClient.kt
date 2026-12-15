@@ -235,8 +235,13 @@ class VirtuagymApiClientImpl(
             triggerLoginRequired()
             return@withLock Result.failure(Exception("need to login"))
         }
-        if (classJoinedState(training.id) != false) {
-            return@withLock Result.failure(Exception("Cancellation was not confirmed"))
+        // Verification is a second request; retry once so a transient hiccup
+        // does not report a completed cancellation as failed.
+        val joinedAfter = classJoinedState(training.id) ?: classJoinedState(training.id)
+        when (joinedAfter) {
+            true -> return@withLock Result.failure(Exception("Cancellation was not confirmed"))
+            null -> return@withLock Result.failure(Exception("Cancellation could not be verified"))
+            false -> Unit
         }
         Result.success(Unit)
     }

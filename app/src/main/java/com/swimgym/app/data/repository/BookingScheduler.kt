@@ -122,14 +122,44 @@ class BookingSchedulerImpl(
         } else booking
 
         when (val dryRun = simulateBooking(updatedBooking)) {
-            is DryRunResult.Ok -> dryRun.bookable && attemptBooking(updatedBooking, dryRun.training, scheduleNextAlarm = true)
-            is DryRunResult.Conflict -> dryRun.bookable && attemptBooking(updatedBooking, dryRun.training, scheduleNextAlarm = true)
+            is DryRunResult.Ok -> if (dryRun.bookable) {
+                attemptBooking(updatedBooking, dryRun.training, scheduleNextAlarm = true)
+            } else {
+                // The window is not open (or already too close): re-arm so the
+                // one-shot alarm chain does not stall until the twice-daily sync.
+                rearmForNextWindow(updatedBooking)
+                false
+            }
+            is DryRunResult.Conflict -> if (dryRun.bookable) {
+                attemptBooking(updatedBooking, dryRun.training, scheduleNextAlarm = true)
+            } else {
+                rearmForNextWindow(updatedBooking)
+                false
+            }
             is DryRunResult.Renamed -> {
                 notificationManager.showTrainingRenamed(booking.className, dryRun.newName)
+                rearmForNextWindow(updatedBooking)
                 true
             }
             is DryRunResult.NotAvailable -> false
         }
+    }
+
+    /**
+     * Arms the alarm for the next time a booking window opens. Mirrors the
+     * window logic in [isBookable]: advance weekly occurrences until the class
+     * is at least a week away, then fire just after its window opens.
+     */
+    private suspend fun rearmForNextWindow(booking: ScheduledBooking) {
+        val now = nowSeconds()
+        var startSeconds = booking.startTime
+        while (wallClockDeltaSeconds(now, startSeconds) < WEEK_SECONDS) {
+            startSeconds = addDaysToSeconds(startSeconds, 7)
+        }
+        alarmScheduler.scheduleBooking(
+            booking.id,
+            addDaysToSeconds(startSeconds, -7) * 1000L + AlarmScheduler.BOOKING_LEAD_MILLIS
+        )
     }
 
     override suspend fun simulateBooking(booking: ScheduledBooking): DryRunResult = withContext(Dispatchers.IO) {

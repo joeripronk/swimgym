@@ -35,7 +35,10 @@ class TrainingRepositoryImpl(
    override fun getMyBookings(): Flow<List<Booking>> {
         return dao.getConfirmedBookings()
             .map { entities ->
-                entities.map { entity ->
+                // Joined rows stay in the trainings table after the class ends,
+                // so hide classes that are already over from the bookings view.
+                val now = System.currentTimeMillis() / 1000
+                entities.filter { it.endTime >= now }.map { entity ->
                     Booking(
                         id = 0,
                         trainingId = entity.id,
@@ -142,6 +145,7 @@ class TrainingRepositoryImpl(
 
                     val domainTraining = Training(
                         id = details.id,
+                        eventType = details.eventType,
                         title = details.title,
                         instructor = details.instructor,
                         instructorLink = instructorLink,
@@ -155,7 +159,14 @@ class TrainingRepositoryImpl(
                         description = details.description,
                         cost = details.cost,
                         totalSpots = details.totalSpots,
-                        cancelPolicy = details.cancelPolicy
+                        cancelPolicy = details.cancelPolicy,
+                        // The booking and calendar flows read these from the
+                        // domain object, so dropping them here loses the class
+                        // date/time and the calendar linkage after a refresh.
+                        classTime = details.classTime,
+                        classDate = details.classDate,
+                        eventId = details.eventId,
+                        calendarId = details.calendarId
                     )
                     android.util.Log.d("TrainingRepo", "Successfully fetched training details: ${domainTraining.title}")
                     domainTraining

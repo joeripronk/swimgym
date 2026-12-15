@@ -8,8 +8,11 @@ import com.swimgym.app.data.parser.ScheduleParser
 import com.swimgym.app.domain.repository.SwodLevel
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
 import org.jsoup.nodes.Document
 import org.junit.Assert.assertEquals
@@ -98,6 +101,22 @@ class TrainingRepositoryRefreshTest {
         assertFalse(result.isSuccess)
         coVerify(exactly = 0) { dao.insertTrainings(any()) }
         coVerify(exactly = 0) { dao.deleteTrainingById(any()) }
+    }
+
+    @Test
+    fun `past classes are hidden from my bookings`() = runTest {
+        val now = System.currentTimeMillis() / 1000
+        every { dao.getConfirmedBookings() } returns flowOf(
+            listOf(
+                training("past").copy(startTime = now - 7200, endTime = now - 3600).toEntity(),
+                training("ongoing").copy(startTime = now - 600, endTime = now + 3000).toEntity(),
+                training("future").copy(startTime = now + 86400, endTime = now + 90000).toEntity()
+            )
+        )
+
+        val bookings = repository().getMyBookings().first()
+
+        assertEquals(listOf("ongoing", "future"), bookings.map { it.trainingId })
     }
 
     @Test

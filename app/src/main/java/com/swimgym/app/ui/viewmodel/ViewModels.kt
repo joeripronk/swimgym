@@ -475,26 +475,23 @@ class ScheduleViewModel(
             // cancel form POST requires them. Rebuild from the cached entity so
             // the server receives the real values instead of empty strings.
             val cached = dao.getTrainingById(booking.trainingId)
-            val training = Training(
+            // Prefer the full cached entity: constructing a partial Training
+            // here would wipe eventType/eventId/calendarId from the UI state.
+            val training = cached?.toDomain() ?: Training(
                 id = booking.trainingId,
                 title = booking.className,
                 instructor = booking.instructor,
                 startTime = booking.startTime,
                 endTime = booking.endTime,
-                location = cached?.location ?: "",
-                spotsAvailable = cached?.spotsAvailable ?: 0,
-                classTime = cached?.classTime ?: "",
-                classDate = cached?.classDate ?: "",
-                imageUrl = booking.imageUrl.ifEmpty { cached?.imageUrl ?: "" }
+                location = "",
+                spotsAvailable = 0,
+                imageUrl = booking.imageUrl
             )
             android.util.Log.d("CancelBooking", "Calling cancelBookingUseCase for: ${booking.trainingId}")
             cancelBookingUseCase(training.toEntity())
                 .onSuccess {
                     android.util.Log.d("CancelBooking", "Cancellation use case succeeded for: ${booking.trainingId}")
-                    val current = _uiState.value.bookings.toMutableList()
-                    current.removeAll { it.trainingId == booking.trainingId }
-                    _uiState.update { it.copy(bookings = current) }
-                    
+
                     android.util.Log.d("CancelBooking", "Cancellation verified for: ${booking.trainingId}")
                     dao.updateTrainingNotJoined(booking.trainingId)
                     val currentTrainings = _uiState.value.trainings.toMutableList()
@@ -505,7 +502,7 @@ class ScheduleViewModel(
                         currentTrainings.add(training)
                     }
                     _selectedTraining.value = _selectedTraining.value?.copy(isJoined = false)
-                    _uiState.update { it.copy(bookings = current, trainings = currentTrainings, isCancellingInProgress = false, cancelError = null, calendarRefreshVersion = _uiState.value.calendarRefreshVersion + 1) }
+                    _uiState.update { it.copy(trainings = currentTrainings, isCancellingInProgress = false, cancelError = null, calendarRefreshVersion = _uiState.value.calendarRefreshVersion + 1) }
                     // Refresh only after cancellation completes, otherwise the detail
                     // reload can read the still-joined state from the server.
                     loadTrainingDetails(booking.trainingId)

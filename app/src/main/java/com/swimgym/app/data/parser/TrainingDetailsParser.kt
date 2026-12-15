@@ -57,6 +57,9 @@ internal object TrainingDetailsParser {
 
         return TrainingEntity(
             id = trainingId,
+            // Keep the feed the class came from: a Laps class (event_type=5)
+            // must not turn into SWOD (8) just because its details were reloaded.
+            eventType = baseTraining.eventType,
             instructor = instructor,
             instructorLink = instructorLink.ifEmpty { baseTraining.instructorLink },
             startTime = baseTraining.startTime,
