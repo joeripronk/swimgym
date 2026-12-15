@@ -24,7 +24,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.core.content.ContextCompat
 import coil.compose.AsyncImage
 import com.swimgym.app.di.SwimGymAppContainer
@@ -180,22 +179,10 @@ import java.util.*
                         style = MaterialTheme.typography.headlineMedium,
                         modifier = Modifier.weight(1f)
                     )
-                    val uriHandler = LocalUriHandler.current
-                    val instructorText = if (training.instructorLink.isNotEmpty()) {
-                        "${training.instructor} ↗"
-                    } else {
-                        "${training.instructor}"
-                    }
-
                     Text(
-                        text = instructorText,
+                        text = training.instructor,
                         style = MaterialTheme.typography.bodyLarge,
-                        color = if (training.instructorLink.isNotEmpty()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                        modifier = if (training.instructorLink.isNotEmpty()) {
-                            Modifier.clickable { uriHandler.openUri("https://swimgym.virtuagym.com${training.instructorLink}") }
-                        } else {
-                            Modifier
-                        }
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     if (training.isJoined) {
                         Icon(
@@ -231,16 +218,6 @@ import java.util.*
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-            }
-
-            if (training.cost.isNotEmpty()) {
-                item {
-                    Text(
-                        text = "Cost: ${training.cost}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
             }
 
             if (training.totalSpots > 0) {
